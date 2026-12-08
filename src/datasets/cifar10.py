@@ -6,7 +6,9 @@ import torchvision.transforms as T
 
 class CIFAR10HFDataset(Dataset):
     def __init__(self, split="train", transform=None):
+        # Chargement du dataset depuis Hugging Face
         self.ds = load_dataset("uoft-cs/cifar10", split=split)
+        # Si le transform n'est pas donné on le fait nous même
         if transform is None:
             self.transform = T.Compose([
                 T.ToTensor(),

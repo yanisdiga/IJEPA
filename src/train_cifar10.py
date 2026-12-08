@@ -52,7 +52,7 @@ logger = logging.getLogger()
 
 
 def _extract_imgs_from_udata(udata):
-    # CIFAR10HFDataset renvoie (img, label) ; selon le collator, udata peut etre
+    # CIFAR10HFDataset renvoie (img, label), selon le collator, udata peut etre
     # un tuple/liste (imgs, labels) ou directement le tenseur imgs.
     if isinstance(udata, (tuple, list)):
         first = udata[0]
@@ -132,10 +132,10 @@ def main(args, resume_preempt=False):
     except Exception:
         pass
 
-    world_size = 1
-    rank = 0
-    logger.info(f'Initialized single-device mode (rank/world-size) {rank}/{world_size} on {device}')
-
+    world_size = 1 # On utilise 1 seul GPU
+    rank = 0 # On utilise 1 seul GPU
+    logger.info(f'Initialized (rank/world-size) {rank}/{world_size}')
+    
     # -- log/checkpointing paths
     log_file = os.path.join(folder, f'{tag}_r{rank}.csv')
     save_path = os.path.join(folder, f'{tag}' + '-ep{epoch}.pth.tar')
@@ -181,6 +181,7 @@ def main(args, resume_preempt=False):
         min_keep=min_keep,
     )
 
+    # Transform du CIFAR-10
     transform = make_transforms(
         crop_size=crop_size,
         crop_scale=crop_scale,
