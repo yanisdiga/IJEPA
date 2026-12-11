@@ -5,26 +5,26 @@ import yaml
 
 ABLATIONS = {
     "small_blocks": {
-        "pred_mask_scale": [0.05, 0.10],
-        "enc_mask_scale": [0.65, 0.85],
+        "pred_mask_scale": [0.05, 0.08],
+        "enc_mask_scale": [0.60, 0.75],
         "num_pred_masks": 3,
         "min_keep": 2,
     },
     "base_blocks": {
-        "pred_mask_scale": [0.15, 0.20],
-        "enc_mask_scale": [0.85, 1.0],
-        "num_pred_masks": 4,
-        "min_keep": 4,
+        "pred_mask_scale": [0.10, 0.14],
+        "enc_mask_scale": [0.60, 0.75],
+        "num_pred_masks": 3,
+        "min_keep": 2,
     },
     "large_blocks": {
-        "pred_mask_scale": [0.22, 0.28],
-        "enc_mask_scale": [0.45, 0.65],
-        "num_pred_masks": 2,
-        "min_keep": 1,
+        "pred_mask_scale": [0.16, 0.22],
+        "enc_mask_scale": [0.60, 0.75],
+        "num_pred_masks": 3,
+        "min_keep": 2,
     },
     "high_mask_rate": {
-        "pred_mask_scale": [0.18, 0.25],
-        "enc_mask_scale": [0.50, 0.70],
+        "pred_mask_scale": [0.10, 0.14],
+        "enc_mask_scale": [0.35, 0.50],
         "num_pred_masks": 3,
         "min_keep": 2,
     },
