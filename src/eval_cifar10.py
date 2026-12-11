@@ -1,5 +1,7 @@
 import argparse
 import copy
+import csv
+import json
 import logging
 import os
 import sys
@@ -10,6 +12,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
+
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    precision_recall_fscore_support,
+)
 
 from src.datasets.cifar10 import CIFAR10HFDataset
 from src.helper import init_model, load_checkpoint
@@ -92,6 +100,76 @@ def eval_knn(train_feats, train_labels, test_feats, test_labels, k=20, batch_siz
         correct += (preds == test_labels[start:end]).sum().item()
 
     return 100.0 * correct / total
+
+
+CIFAR10_CLASSES = [
+    "airplane", "automobile", "bird", "cat", "deer",
+    "dog", "frog", "horse", "ship", "truck",
+]
+
+
+def compute_classification_metrics(y_true, y_pred, class_names=None):
+    """Calcule les métriques globales et par classe sur les prédictions test."""
+    if class_names is None:
+        class_names = CIFAR10_CLASSES
+
+    labels = list(range(len(class_names)))
+    accuracy = accuracy_score(y_true, y_pred)
+
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_true, y_pred, labels=labels, average=None, zero_division=0
+    )
+    macro_precision, macro_recall, macro_f1, _ = (
+        precision_recall_fscore_support(
+            y_true, y_pred, labels=labels, average="macro", zero_division=0
+        )
+    )
+    cm = confusion_matrix(y_true, y_pred, labels=labels)
+
+    per_class = []
+    for i, name in enumerate(class_names):
+        per_class.append({
+            "class": name,
+            "precision": float(precision[i]),
+            "recall": float(recall[i]),
+            "f1": float(f1[i]),
+            "support": int(support[i]),
+        })
+
+    return {
+        "accuracy_top1": float(accuracy),
+        "macro_precision": float(macro_precision),
+        "macro_recall": float(macro_recall),
+        "macro_f1": float(macro_f1),
+        "per_class": per_class,
+        "confusion_matrix": cm.tolist(),
+    }
+
+
+def save_classification_metrics(metrics, output_dir, prefix):
+    """Sauvegarde JSON, CSV par classe et matrice de confusion CSV."""
+    os.makedirs(output_dir, exist_ok=True)
+
+    json_path = os.path.join(output_dir, f"{prefix}_metrics.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(metrics, f, indent=2, ensure_ascii=False)
+
+    per_class_path = os.path.join(output_dir, f"{prefix}_per_class.csv")
+    with open(per_class_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(
+            f, fieldnames=["class", "precision", "recall", "f1", "support"]
+        )
+        writer.writeheader()
+        writer.writerows(metrics["per_class"])
+
+    cm_path = os.path.join(output_dir, f"{prefix}_confusion_matrix.csv")
+    with open(cm_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["true/predicted"] + CIFAR10_CLASSES)
+        for class_name, row in zip(CIFAR10_CLASSES, metrics["confusion_matrix"]):
+            writer.writerow([class_name] + row)
+
+    return json_path, per_class_path, cm_path
 
 
 def stratified_train_val_split(labels, val_fraction=0.10, seed=42):
@@ -229,6 +307,8 @@ def eval_linear_probe(
         "best_epoch": best_epoch,
         "val_accuracy": best_val_acc,
         "test_accuracy": test_acc,
+        "test_predictions": test_preds,
+        "test_labels": test_labels.cpu(),
     }
 
 
@@ -242,6 +322,9 @@ def main():
     parser.add_argument("--batch-size", type=int, default=256, help="Batch size d'extraction")
     parser.add_argument("--num-workers", type=int, default=2, help="Nombre de workers DataLoader")
     parser.add_argument("--seed", type=int, default=42, help="Seed du split stratifié train/validation")
+    parser.add_argument("--metrics-dir", type=str, default="logs/evaluation", help="Dossier de sortie des métriques")
+    parser.add_argument("--metrics-prefix", type=str, default=None, help="Préfixe des fichiers de métriques")
+
     args = parser.parse_args()
 
     np.random.seed(args.seed)
@@ -409,6 +492,29 @@ def main():
         probe_results["val_accuracy"],
         probe_results["test_accuracy"],
     )
+
+    # Métriques détaillées calculées une seule fois sur le test final.
+    y_true = probe_results["test_labels"].numpy()
+    y_pred = probe_results["test_predictions"].numpy()
+    metrics = compute_classification_metrics(y_true, y_pred)
+
+    logger.info("--- Métriques de classification (test) ---")
+    logger.info("Accuracy Top-1 : %.2f%%", 100.0 * metrics["accuracy_top1"])
+    logger.info("Macro-Precision : %.4f", metrics["macro_precision"])
+    logger.info("Macro-Recall    : %.4f", metrics["macro_recall"])
+    logger.info("Macro-F1        : %.4f", metrics["macro_f1"])
+    logger.info("Métriques par classe :")
+    for row in metrics["per_class"]:
+        logger.info(
+            "%-12s precision=%.4f recall=%.4f f1=%.4f support=%d",
+            row["class"], row["precision"], row["recall"], row["f1"], row["support"]
+        )
+
+    prefix = args.metrics_prefix or os.path.splitext(os.path.basename(args.checkpoint))[0]
+    paths = save_classification_metrics(metrics, args.metrics_dir, prefix)
+    logger.info("Métriques sauvegardées : %s", paths[0])
+    logger.info("Scores par classe sauvegardés : %s", paths[1])
+    logger.info("Matrice de confusion sauvegardée : %s", paths[2])
 
 
 
