@@ -1,1 +1,5 @@
 run_name,config,checkpoint,loss,std_dim,knn_top1,linear_probe_top1
+base_blocks_ep50,configs/cifar10/ablations\base_blocks_ep50.yaml,logs/ablations_masking\base_blocks\ijepa-base_blocks-latest.pth.tar,,,,
+high_mask_rate_ep50,configs/cifar10/ablations\high_mask_rate_ep50.yaml,logs/ablations_masking\high_mask_rate\ijepa-high_mask_rate-latest.pth.tar,,,,
+large_blocks_ep50,configs/cifar10/ablations\large_blocks_ep50.yaml,logs/ablations_masking\large_blocks\ijepa-large_blocks-latest.pth.tar,,,,
+small_blocks_ep50,configs/cifar10/ablations\small_blocks_ep50.yaml,logs/ablations_masking\small_blocks\ijepa-small_blocks-latest.pth.tar,,,,

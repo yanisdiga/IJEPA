@@ -6,9 +6,9 @@ import yaml
 ABLATIONS = {
     "small_blocks": {
         "pred_mask_scale": [0.05, 0.10],
-        "enc_mask_scale": [0.85, 1.0],
-        "num_pred_masks": 4,
-        "min_keep": 4,
+        "enc_mask_scale": [0.65, 0.85],
+        "num_pred_masks": 3,
+        "min_keep": 2,
     },
     "base_blocks": {
         "pred_mask_scale": [0.15, 0.20],

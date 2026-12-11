@@ -1,0 +1,57 @@
+[
+  {
+    "name": "base_blocks_ep50",
+    "epochs": "50",
+    "loss": "0.160",
+    "std_dim": "0.42805",
+    "cos_sim": "+0.5893",
+    "knn_top1": "",
+    "linear_probe_top1": "",
+    "checkpoint": "logs/ablations_masking\\base_blocks\\ijepa-base_blocks-latest.pth.tar",
+    "config": "configs/cifar10/ablations\\base_blocks_ep50.yaml"
+  },
+  {
+    "name": "high_mask_rate_ep50",
+    "epochs": "50",
+    "loss": "0.105",
+    "std_dim": "0.38258",
+    "cos_sim": "+0.7170",
+    "knn_top1": "",
+    "linear_probe_top1": "",
+    "checkpoint": "logs/ablations_masking\\high_mask_rate\\ijepa-high_mask_rate-latest.pth.tar",
+    "config": "configs/cifar10/ablations\\high_mask_rate_ep50.yaml"
+  },
+  {
+    "name": "large_blocks_ep50",
+    "epochs": "50",
+    "loss": "0.107",
+    "std_dim": "0.38350",
+    "cos_sim": "+0.7251",
+    "knn_top1": "",
+    "linear_probe_top1": "",
+    "checkpoint": "logs/ablations_masking\\large_blocks\\ijepa-large_blocks-latest.pth.tar",
+    "config": "configs/cifar10/ablations\\large_blocks_ep50.yaml"
+  },
+  {
+    "name": "small_blocks_ep50",
+    "epochs": "50",
+    "loss": "0.124",
+    "std_dim": "0.45641",
+    "cos_sim": "+0.4779",
+    "knn_top1": "",
+    "linear_probe_top1": "",
+    "checkpoint": "logs/ablations_masking\\small_blocks\\ijepa-small_blocks-latest.pth.tar",
+    "config": "configs/cifar10/ablations\\small_blocks_ep50.yaml"
+  },
+  {
+    "name": "supervised_vit_tiny_ref",
+    "epochs": "100",
+    "loss": "0.01138",
+    "std_dim": "",
+    "cos_sim": "",
+    "knn_top1": "",
+    "linear_probe_top1": "78.19",
+    "checkpoint": "logs/cifar10_supervised/best_supervised.pth.tar",
+    "config": "supervised_cifar10.py"
+  }
+]
