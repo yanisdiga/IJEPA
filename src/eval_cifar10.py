@@ -1,4 +1,5 @@
 import argparse
+import copy
 import logging
 import os
 import sys
@@ -93,9 +94,39 @@ def eval_knn(train_feats, train_labels, test_feats, test_labels, k=20, batch_siz
     return 100.0 * correct / total
 
 
+def stratified_train_val_split(labels, val_fraction=0.10, seed=42):
+    """
+    Construit un split stratifié déterministe à partir des labels du train CIFAR-10.
+    Par défaut : 45 000 exemples train et 5 000 exemples validation.
+    """
+    labels_np = labels.cpu().numpy()
+    rng = np.random.default_rng(seed)
+
+    train_indices = []
+    val_indices = []
+
+    for class_id in np.unique(labels_np):
+        class_indices = np.flatnonzero(labels_np == class_id)
+        rng.shuffle(class_indices)
+
+        n_val = int(round(len(class_indices) * val_fraction))
+        val_indices.extend(class_indices[:n_val].tolist())
+        train_indices.extend(class_indices[n_val:].tolist())
+
+    rng.shuffle(train_indices)
+    rng.shuffle(val_indices)
+
+    return (
+        torch.tensor(train_indices, dtype=torch.long),
+        torch.tensor(val_indices, dtype=torch.long),
+    )
+
+
 def eval_linear_probe(
     train_feats,
     train_labels,
+    val_feats,
+    val_labels,
     test_feats,
     test_labels,
     device,
@@ -104,42 +135,101 @@ def eval_linear_probe(
     lr=1e-2,
     weight_decay=1e-4,
 ):
+    """
+    Entraîne le classifieur linéaire sur le train, sélectionne l'époque
+    selon l'accuracy validation, puis évalue une seule fois sur le test.
+    Les statistiques de normalisation sont calculées uniquement sur le train.
+    """
     num_classes = int(train_labels.max().item()) + 1
     feat_dim = train_feats.size(1)
 
-    # Normalisation par dimension sur le train uniquement
     mean = train_feats.mean(dim=0, keepdim=True)
     std = train_feats.std(dim=0, keepdim=True).clamp_min(1e-6)
+
     x_train = (train_feats - mean) / std
+    x_val = (val_feats - mean) / std
     x_test = (test_feats - mean) / std
 
     classifier = nn.Linear(feat_dim, num_classes).to(device)
-    optimizer = torch.optim.SGD(classifier.parameters(), lr=lr, momentum=0.9, weight_decay=weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    optimizer = torch.optim.SGD(
+        classifier.parameters(),
+        lr=lr,
+        momentum=0.9,
+        weight_decay=weight_decay,
+    )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=epochs
+    )
     criterion = nn.CrossEntropyLoss()
 
     train_ds = torch.utils.data.TensorDataset(x_train, train_labels)
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        pin_memory=(device.type == "cuda"),
+    )
 
-    for _ in range(epochs):
+    best_val_acc = -1.0
+    best_epoch = 0
+    best_state = None
+
+    for epoch in range(1, epochs + 1):
         classifier.train()
         for bx, by in train_loader:
             bx = bx.to(device, non_blocking=True)
             by = by.to(device, non_blocking=True)
-            optimizer.zero_grad()
+
+            optimizer.zero_grad(set_to_none=True)
             logits = classifier(bx)
             loss = criterion(logits, by)
             loss.backward()
             optimizer.step()
+
         scheduler.step()
 
-    classifier.eval()
-    with torch.no_grad():
-        logits_test = classifier(x_test.to(device))
-        preds_test = logits_test.argmax(dim=-1).cpu()
-        acc = 100.0 * (preds_test == test_labels).float().mean().item()
+        classifier.eval()
+        with torch.no_grad():
+            val_logits = classifier(x_val.to(device, non_blocking=True))
+            val_preds = val_logits.argmax(dim=-1).cpu()
+            val_acc = 100.0 * (
+                val_preds == val_labels
+            ).float().mean().item()
 
-    return acc
+        logger.info(
+            "Linear Probe epoch %d/%d - validation Top-1: %.2f%%",
+            epoch,
+            epochs,
+            val_acc,
+        )
+
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            best_epoch = epoch
+            best_state = {
+                key: value.detach().cpu().clone()
+                for key, value in classifier.state_dict().items()
+            }
+
+    if best_state is None:
+        raise RuntimeError("Aucun checkpoint Linear Probe n'a été sélectionné.")
+
+    classifier.load_state_dict(best_state)
+    classifier.to(device)
+    classifier.eval()
+
+    with torch.no_grad():
+        test_logits = classifier(x_test.to(device, non_blocking=True))
+        test_preds = test_logits.argmax(dim=-1).cpu()
+        test_acc = 100.0 * (
+            test_preds == test_labels
+        ).float().mean().item()
+
+    return {
+        "best_epoch": best_epoch,
+        "val_accuracy": best_val_acc,
+        "test_accuracy": test_acc,
+    }
 
 
 def main():
@@ -151,7 +241,13 @@ def main():
     parser.add_argument("--probe-lr", type=float, default=1e-2, help="Learning rate du linear probe")
     parser.add_argument("--batch-size", type=int, default=256, help="Batch size d'extraction")
     parser.add_argument("--num-workers", type=int, default=2, help="Nombre de workers DataLoader")
+    parser.add_argument("--seed", type=int, default=42, help="Seed du split stratifié train/validation")
     args = parser.parse_args()
+
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
 
     with open(args.fname, "r") as f:
         cfg = yaml.safe_load(f)
@@ -176,8 +272,6 @@ def main():
         pred_emb_dim=pred_emb_dim,
         model_name=model_name,
     )
-    target_encoder = torch.nn.modules.container.Module()
-    import copy
     target_encoder = copy.deepcopy(encoder).to(device)
 
     opt_dummy = torch.optim.AdamW(list(encoder.parameters()) + list(predictor.parameters()), lr=1e-4)
@@ -222,29 +316,100 @@ def main():
         pin_memory=(device.type == "cuda"),
     )
 
-    logger.info(f"Checkpoint charge : {args.checkpoint} (epoch={ckpt_epoch})")
-    train_feats, train_labels = extract_features(target_encoder, train_loader, device, use_bfloat16=use_bfloat16)
-    test_feats, test_labels = extract_features(target_encoder, test_loader, device, use_bfloat16=use_bfloat16)
+    logger.info(
+        f"Checkpoint charge : {args.checkpoint} (epoch={ckpt_epoch})"
+    )
 
-    ac = anti_collapse_report(test_feats)
-    logger.info("--- Diagnostic anti-collapse (test) ---")
-    logger.info(f"Std/dim (moy / min / max) : {ac['mean_std_per_dim']:.5f} / {ac['min_std_per_dim']:.5f} / {ac['max_std_per_dim']:.5f}")
-    logger.info(f"Norme L2 moyenne          : {ac['mean_l2_norm']:.4f}")
-    logger.info(f"Cos-sim moyenne hors diag : {ac['mean_offdiag_cos_sim']:+.4f}")
+    # Extraction des caractéristiques de l'ensemble train CIFAR-10.
+    # Le split stratifié 45k/5k est effectué ensuite sur ces caractéristiques.
+    train_feats_all, train_labels_all = extract_features(
+        target_encoder,
+        train_loader,
+        device,
+        use_bfloat16=use_bfloat16,
+    )
+    test_feats, test_labels = extract_features(
+        target_encoder,
+        test_loader,
+        device,
+        use_bfloat16=use_bfloat16,
+    )
 
-    knn_acc = eval_knn(train_feats, train_labels, test_feats, test_labels, k=args.knn_k)
-    logger.info(f"k-NN (k={args.knn_k}, cosinus) Top-1 test : {knn_acc:.2f}%")
+    train_idx, val_idx = stratified_train_val_split(
+        train_labels_all,
+        val_fraction=0.10,
+        seed=args.seed,
+    )
 
-    probe_acc = eval_linear_probe(
+    train_feats = train_feats_all[train_idx]
+    train_labels = train_labels_all[train_idx]
+    val_feats = train_feats_all[val_idx]
+    val_labels = train_labels_all[val_idx]
+
+    logger.info(
+        "Split Linear Probe : train=%d, validation=%d, test=%d",
+        len(train_labels),
+        len(val_labels),
+        len(test_labels),
+    )
+
+    # Vérification de la stratification.
+    train_counts = torch.bincount(train_labels, minlength=10)
+    val_counts = torch.bincount(val_labels, minlength=10)
+    logger.info("Répartition train par classe : %s", train_counts.tolist())
+    logger.info("Répartition validation par classe : %s", val_counts.tolist())
+
+    # Diagnostic anti-collapse sur le train (pas sur le test).
+    ac = anti_collapse_report(train_feats)
+    logger.info("--- Diagnostic anti-collapse (train) ---")
+    logger.info(
+        "Std/dim (moy / min / max) : %.5f / %.5f / %.5f",
+        ac["mean_std_per_dim"],
+        ac["min_std_per_dim"],
+        ac["max_std_per_dim"],
+    )
+    logger.info("Norme L2 moyenne          : %.4f", ac["mean_l2_norm"])
+    logger.info(
+        "Cos-sim moyenne hors diag : %+.4f",
+        ac["mean_offdiag_cos_sim"],
+    )
+
+    # k-NN : référence constituée uniquement des 45 000 exemples train.
+    knn_acc = eval_knn(
         train_feats,
         train_labels,
+        test_feats,
+        test_labels,
+        k=args.knn_k,
+    )
+    logger.info(
+        "k-NN (k=%d, cosinus) Top-1 test : %.2f%%",
+        args.knn_k,
+        knn_acc,
+    )
+
+    # Linear Probe : entraînement sur 45k, sélection sur 5k validation,
+    # puis une seule évaluation finale sur les 10k exemples test.
+    probe_results = eval_linear_probe(
+        train_feats,
+        train_labels,
+        val_feats,
+        val_labels,
         test_feats,
         test_labels,
         device=device,
         epochs=args.probe_epochs,
         lr=args.probe_lr,
     )
-    logger.info(f"Linear Probe ({args.probe_epochs} ep) Top-1 test : {probe_acc:.2f}%")
+
+    logger.info(
+        "Linear Probe : meilleure époque=%d, validation Top-1=%.2f%%, "
+        "test Top-1=%.2f%%",
+        probe_results["best_epoch"],
+        probe_results["val_accuracy"],
+        probe_results["test_accuracy"],
+    )
+
 
 
 if __name__ == "__main__":
