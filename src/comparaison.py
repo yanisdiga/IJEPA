@@ -5,175 +5,127 @@ import os
 import re
 import subprocess
 import sys
-import yaml
 
 
-def parse_eval_output(stdout_text):
-    loss_match = re.findall(r"avg\.\s*loss\s+([0-9]*\.?[0-9]+)", stdout_text, flags=re.IGNORECASE)
-    std_match = re.findall(r"std/dim[^0-9]*([0-9]*\.?[0-9]+)", stdout_text, flags=re.IGNORECASE)
-    cos_match = re.findall(r"cos-sim\s+moyenne\s+hors\s+diag\s*[:=]\s*([+-]?[0-9]*\.?[0-9]+)", stdout_text, flags=re.IGNORECASE)
-    knn_match = re.findall(r"k-?nn[^0-9]*([0-9]*\.?[0-9]+)\s*%", stdout_text, flags=re.IGNORECASE)
-    lp_match = re.findall(r"linear\s*probe[^0-9]*([0-9]*\.?[0-9]+)\s*%", stdout_text, flags=re.IGNORECASE)
-
-    return {
-        "loss": loss_match[-1] if loss_match else "",
-        "std_dim": std_match[-1] if std_match else "",
-        "cos_sim": cos_match[-1] if cos_match else "",
-        "knn_top1": knn_match[-1] if knn_match else "",
-        "linear_probe_top1": lp_match[-1] if lp_match else "",
+def parse_eval_output(output):
+    patterns = {
+        "std_dim": r"Std/dim\s*\(moy\s*/\s*min\s*/\s*max\)\s*:\s*([+-]?[0-9]*\.?[0-9]+)",
+        "cos_sim": r"Cos-sim moyenne hors diag\s*:\s*([+-]?[0-9]*\.?[0-9]+)",
+        "knn_top1": r"k-NN\s*\(k=\d+[^)]*\)\s*Top-1 test\s*:\s*([0-9]*\.?[0-9]+)\s*%",
+        "linear_probe_top1": r"Linear Probe\s*:\s*.*?test Top-1\s*=\s*([0-9]*\.?[0-9]+)\s*%",
+        "macro_f1": r"Macro-F1\s*:\s*([0-9]*\.?[0-9]+)",
     }
+    result = {}
+    for key, pattern in patterns.items():
+        match = re.search(pattern, output, flags=re.IGNORECASE | re.DOTALL)
+        result[key] = match.group(1) if match else ""
+    return result
 
 
-def last_loss_from_train_csv(run_dir, write_tag):
-    if not run_dir or not write_tag:
-        return ""
-    csv_path = os.path.join(run_dir, f"{write_tag}_r0.csv")
-    if not os.path.isfile(csv_path):
-        return ""
-    last_epoch_losses = []
-    target_epoch = None
-    with open(csv_path, "r", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            try:
-                ep = int(row["epoch"])
-                val = float(row["loss"])
-            except (KeyError, ValueError, TypeError):
-                continue
-            if target_epoch is None or ep > target_epoch:
-                target_epoch = ep
-                last_epoch_losses = [val]
-            elif ep == target_epoch:
-                last_epoch_losses.append(val)
-    if last_epoch_losses:
-        return f"{sum(last_epoch_losses) / len(last_epoch_losses):.3f}"
-    return ""
-
-
-def load_summary_rows(summary_path):
-    if not os.path.isfile(summary_path):
+def read_csv(path):
+    if not os.path.isfile(path):
         return []
-    rows = []
-    with open(summary_path, "r", newline="") as f:
-        reader = csv.DictReader(f)
-        for r in reader:
-            rows.append(dict(r))
-    return rows
-
-
-def enrich_rows(rows, re_eval=False):
-    enriched = []
-    for r in rows:
-        row = {
-            "name": r.get("run_name", ""),
-            "epochs": "",
-            "loss": (r.get("loss") or "").strip(),
-            "std_dim": (r.get("std_dim") or "").strip(),
-            "cos_sim": (r.get("cos_sim") or "").strip(),
-            "knn_top1": (r.get("knn_top1") or "").strip(),
-            "linear_probe_top1": (r.get("linear_probe_top1") or "").strip(),
-            "checkpoint": (r.get("checkpoint") or "").strip(),
-            "config": (r.get("config") or "").strip(),
-        }
-
-        cfg_path = row["config"]
-        if cfg_path and os.path.isfile(cfg_path):
-            with open(cfg_path, "r") as yf:
-                cfg = yaml.safe_load(yf) or {}
-            row["epochs"] = str(cfg.get("optimization", {}).get("epochs", ""))
-            log_dir = cfg.get("logging", {}).get("folder", "")
-            tag = cfg.get("logging", {}).get("write_tag", "")
-            if not row["loss"]:
-                row["loss"] = last_loss_from_train_csv(log_dir, tag)
-
-        if re_eval and cfg_path and row["checkpoint"] and os.path.isfile(cfg_path) and os.path.isfile(row["checkpoint"]):
-            cmd = [
-                sys.executable, "-u", "-m", "src.eval_cifar10",
-                "--fname", cfg_path,
-                "--checkpoint", row["checkpoint"],
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
-            out = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            parsed = parse_eval_output(out)
-            for k, v in parsed.items():
-                if v:
-                    row[k] = v
-
-        enriched.append(row)
-    return enriched
-
-
-def print_table(rows):
-    headers = ["Modele / Run", "Ep", "Loss", "Std/dim", "Cos-sim", "k-NN Top-1", "Linear Probe Top-1"]
-    table_rows = [
-        [
-            r["name"],
-            r["epochs"] or "-",
-            r["loss"] or "-",
-            r["std_dim"] or "-",
-            r["cos_sim"] or "-",
-            f"{r['knn_top1']}%" if r["knn_top1"] and not r["knn_top1"].endswith("%") else (r["knn_top1"] or "-"),
-            f"{r['linear_probe_top1']}%" if r["linear_probe_top1"] and not r["linear_probe_top1"].endswith("%") else (r["linear_probe_top1"] or "-"),
-        ]
-        for r in rows
-    ]
-
-    widths = [max(len(headers[i]), *(len(tr[i]) for tr in table_rows)) for i in range(len(headers))]
-    sep = "+-" + "-+-".join("-" * w for w in widths) + "-+"
-    fmt = "| " + " | ".join(f"{headers[i]:<{widths[i]}}" for i in range(len(headers))) + " |"
-
-    print(sep)
-    print(fmt)
-    print(sep)
-    for tr in table_rows:
-        print("| " + " | ".join(f"{tr[i]:<{widths[i]}}" for i in range(len(headers))) + " |")
-    print(sep)
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Consolidate CIFAR-10 I-JEPA ablations and baselines")
-    parser.add_argument("--summary", type=str, default="logs/ablations_masking/summary.csv")
-    parser.add_argument("--re-eval", action="store_true", help="Re-executer eval_cifar10 pour remplir Std/dim et Cos-sim")
-    parser.add_argument("--out-csv", type=str, default="logs/comparaison_cifar10.csv")
-    parser.add_argument("--out-json", type=str, default="logs/comparaison_cifar10.json")
+    parser = argparse.ArgumentParser(description="Consolidate CIFAR-10 I-JEPA ablations and supervised baseline")
+    parser.add_argument("--summary", default="logs/ablations_masking/summary.csv")
+    parser.add_argument("--re-eval", action="store_true", help="Réévaluer les checkpoints I-JEPA")
+    parser.add_argument("--out-csv", default="logs/comparaison_cifar10.csv")
+    parser.add_argument("--out-json", default="logs/comparaison_cifar10.json")
+    parser.add_argument("--supervised-csv", default="logs/supervised_vittiny_cifar10.csv")
+    parser.add_argument("--supervised-metrics", default="logs/cifar10_supervised/test_metrics.json")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--metrics-dir", default="logs/comparison_reeval")
     args = parser.parse_args()
 
-    raw_rows = load_summary_rows(args.summary)
-    rows = enrich_rows(raw_rows, re_eval=args.re_eval)
+    rows = read_csv(args.summary)
+    results = []
+    for raw in rows:
+        row = {
+            "name": raw.get("run_name", ""),
+            "epochs": raw.get("epochs", ""),
+            "loss": raw.get("loss", ""),
+            "std_dim": raw.get("std_dim", ""),
+            "cos_sim": raw.get("cos_sim", ""),
+            "knn_top1": raw.get("knn_top1", ""),
+            "ijepa_linear_probe_top1": raw.get("ijepa_linear_probe_top1", raw.get("linear_probe_top1", "")),
+            "supervised_test_top1": "",
+            "macro_f1": raw.get("macro_f1", ""),
+            "seed": raw.get("seed", ""),
+            "checkpoint": raw.get("checkpoint", ""),
+            "config": raw.get("config", ""),
+        }
+        if args.re_eval and row["checkpoint"] and row["config"]:
+            os.makedirs(args.metrics_dir, exist_ok=True)
+            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", row["name"] or "run")
+            cmd = [sys.executable, "-u", "-m", "src.eval_cifar10", "--fname", row["config"],
+                   "--checkpoint", row["checkpoint"], "--seed", str(args.seed),
+                   "--metrics-dir", args.metrics_dir, "--metrics-prefix", safe_name]
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            parsed = parse_eval_output((proc.stdout or "") + "\n" + (proc.stderr or ""))
+            for key, value in parsed.items():
+                if value:
+                    target_key = "ijepa_linear_probe_top1" if key == "linear_probe_top1" else key
+                    row[target_key] = value
+        results.append(row)
 
-    # Ajoute la baseline supervisee si son CSV est present
-    sup_csv = "logs/supervised_vittiny_cifar10.csv"
-    if os.path.isfile(sup_csv):
-        with open(sup_csv, "r", newline="") as f:
-            sup_rows = list(csv.DictReader(f))
-        if sup_rows:
-            last_sup = sup_rows[-1]
-            best_acc = max(float(x["test_top1"]) for x in sup_rows if x.get("test_top1"))
-            rows.append({
-                "name": "supervised_vit_tiny_ref",
-                "epochs": str(len(sup_rows)),
-                "loss": last_sup.get("train_loss", ""),
-                "std_dim": "",
-                "cos_sim": "",
-                "knn_top1": "",
-                "linear_probe_top1": f"{best_acc:.2f}",
-                "checkpoint": "logs/cifar10_supervised/best_supervised.pth.tar",
-                "config": "supervised_cifar10.py",
-            })
+    # Baseline supervisée : le nouveau script écrit test_top1 une seule fois,
+    # sur la ligne de l'époque sélectionnée avec la validation.
+    supervised_rows = read_csv(args.supervised_csv)
+    supervised_test_values = [r.get("test_top1", "").strip() for r in supervised_rows if r.get("test_top1", "").strip()]
+    if supervised_rows and supervised_test_values:
+        baseline = {
+            "name": "supervised_vit_tiny",
+            "epochs": str(sum(1 for r in supervised_rows if str(r.get("epoch", "")).isdigit())),
+            "loss": "",
+            "std_dim": "",
+            "cos_sim": "",
+            "knn_top1": "",
+            "ijepa_linear_probe_top1": "",
+            "supervised_test_top1": supervised_test_values[-1],
+            "macro_f1": "",
+            "seed": "",
+            "checkpoint": "logs/cifar10_supervised/best_supervised.pth.tar",
+            "config": args.supervised_csv,
+        }
+        if os.path.isfile(args.supervised_metrics):
+            with open(args.supervised_metrics, encoding="utf-8") as f:
+                metrics = json.load(f)
+            baseline["macro_f1"] = f"{metrics.get('macro_f1', '')}"
+            baseline["best_epoch"] = metrics.get("best_epoch", "")
+            baseline["seed"] = metrics.get("seed", "")
+        results.append(baseline)
 
-    print_table(rows)
+    headers = ["name", "epochs", "loss", "std_dim", "cos_sim", "knn_top1", "ijepa_linear_probe_top1", "supervised_test_top1", "macro_f1", "seed", "checkpoint", "config"]
+    display_headers = ["Run", "Ep", "Loss", "Std/dim", "Cos-sim", "k-NN Top-1 %", "I-JEPA LP %", "Supervised %", "Macro-F1", "Seed"]
+    display_rows = []
+    for r in results:
+        display_rows.append([
+            str(r.get("name", "")), str(r.get("epochs", "")), str(r.get("loss", "")),
+            str(r.get("std_dim", "")), str(r.get("cos_sim", "")),
+            str(r.get("knn_top1", "")), str(r.get("ijepa_linear_probe_top1", "")),
+            str(r.get("supervised_test_top1", "")), str(r.get("macro_f1", "")), str(r.get("seed", "")),
+        ])
+    widths = [max(len(display_headers[i]), max((len(row[i]) for row in display_rows), default=0)) for i in range(len(display_headers))]
+    sep = "+-" + "-+-".join("-" * w for w in widths) + "-+"
+    print(sep)
+    print("| " + " | ".join(display_headers[i].ljust(widths[i]) for i in range(len(widths))) + " |")
+    print(sep)
+    for row in display_rows:
+        print("| " + " | ".join(row[i].ljust(widths[i]) for i in range(len(widths))) + " |")
+    print(sep)
 
     os.makedirs(os.path.dirname(args.out_csv) or ".", exist_ok=True)
-    fieldnames = ["name", "epochs", "loss", "std_dim", "cos_sim", "knn_top1", "linear_probe_top1", "checkpoint", "config"]
-    with open(args.out_csv, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+    with open(args.out_csv, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=headers)
         writer.writeheader()
-        writer.writerows(rows)
-
-    with open(args.out_json, "w") as f:
-        json.dump(rows, f, indent=2)
-
-    print(f"Tableau consolide sauvegarde : {args.out_csv} et {args.out_json}")
+        writer.writerows([{k: r.get(k, "") for k in headers} for r in results])
+    with open(args.out_json, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2, ensure_ascii=False)
+    print(f"Comparaison sauvegardée : {args.out_csv} et {args.out_json}")
 
 
 if __name__ == "__main__":
