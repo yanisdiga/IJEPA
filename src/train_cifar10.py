@@ -293,16 +293,6 @@ def main(args, resume_preempt=False):
             'world_size': world_size,
             'lr': lr,
             'seed': seed,
-            # États sauvegardés pour permettre une restauration des RNG
-            # lors d'une future reprise exacte de l'entraînement.
-            'rng_state': {
-                'python': random.getstate(),
-                'numpy': np.random.get_state(),
-                'torch': torch.get_rng_state(),
-                'cuda': torch.cuda.get_rng_state_all()
-                    if torch.cuda.is_available() else None,
-                'dataloader': dataloader_generator.get_state(),
-            },
         }
         torch.save(save_dict, latest_path)
         if epoch_num % checkpoint_freq == 0:
@@ -435,7 +425,7 @@ def main(args, resume_preempt=False):
 def _parse_args():
     parser = argparse.ArgumentParser(description='Train I-JEPA on CIFAR-10 (single-GPU)')
     parser.add_argument('--fname', type=str, default=None, help='Chemin vers le fichier YAML de configuration')
-    parser.add_argument('--seed', type=int, default=42, help='Seed pour la reproductibilité')
+    parser.add_argument('--seed', type=int, default=None, help='Remplace la seed du YAML si precise')
     return parser.parse_args()
 
 
@@ -491,5 +481,8 @@ if __name__ == '__main__':
                 'write_tag': 'ijepa-cifar10',
             },
         }
-    cfg['seed'] = cli_args.seed
+    if cli_args.seed is not None:
+        cfg['seed'] = cli_args.seed
+    else:
+        cfg.setdefault('seed', 42)
     main(cfg)

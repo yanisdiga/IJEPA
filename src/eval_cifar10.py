@@ -4,6 +4,7 @@ import csv
 import json
 import logging
 import os
+import random
 import sys
 import yaml
 
@@ -20,7 +21,7 @@ from sklearn.metrics import (
 )
 
 from src.datasets.cifar10 import CIFAR10HFDataset
-from src.helper import init_model, load_checkpoint
+from src.helper import init_model
 from src.transforms import make_transforms
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
@@ -212,6 +213,7 @@ def eval_linear_probe(
     batch_size=256,
     lr=1e-2,
     weight_decay=1e-4,
+    seed=42,
 ):
     """
     Entraîne le classifieur linéaire sur le train, sélectionne l'époque
@@ -241,11 +243,13 @@ def eval_linear_probe(
     criterion = nn.CrossEntropyLoss()
 
     train_ds = torch.utils.data.TensorDataset(x_train, train_labels)
+    probe_generator = torch.Generator().manual_seed(seed)
     train_loader = DataLoader(
         train_ds,
         batch_size=batch_size,
         shuffle=True,
         pin_memory=(device.type == "cuda"),
+        generator=probe_generator,
     )
 
     best_val_acc = -1.0
@@ -327,10 +331,13 @@ def main():
 
     args = parser.parse_args()
 
+    random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
 
     with open(args.fname, "r") as f:
         cfg = yaml.safe_load(f)
@@ -357,16 +364,25 @@ def main():
     )
     target_encoder = copy.deepcopy(encoder).to(device)
 
-    opt_dummy = torch.optim.AdamW(list(encoder.parameters()) + list(predictor.parameters()), lr=1e-4)
-    encoder, predictor, target_encoder, _, _, ckpt_epoch = load_checkpoint(
-        device=device,
-        r_path=args.checkpoint,
-        encoder=encoder,
-        predictor=predictor,
-        target_encoder=target_encoder,
-        opt=opt_dummy,
-        scaler=None,
-    )
+    # Chargement strict du target_encoder : une incompatibilite de checkpoint
+    # doit interrompre l'evaluation plutot que laisser des poids aleatoires.
+    try:
+        checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    except TypeError:  # compatibilite avec les anciennes versions de PyTorch
+        checkpoint = torch.load(args.checkpoint, map_location=device)
+    if not isinstance(checkpoint, dict):
+        raise RuntimeError("Checkpoint invalide : le contenu n'est pas un dictionnaire.")
+    target_state = checkpoint.get("target_encoder")
+    if not isinstance(target_state, dict) or not target_state:
+        raise KeyError("Checkpoint invalide : cle 'target_encoder' absente ou vide.")
+    try:
+        target_encoder.load_state_dict(target_state, strict=True)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "Impossible de charger strictement target_encoder. Verifie que le YAML "
+            "correspond a l'architecture du checkpoint. Aucun score ne sera calcule."
+        ) from exc
+    ckpt_epoch = int(checkpoint.get("epoch", -1))
 
     for p in target_encoder.parameters():
         p.requires_grad = False
@@ -390,6 +406,7 @@ def main():
         shuffle=False,
         num_workers=args.num_workers,
         pin_memory=(device.type == "cuda"),
+        generator=torch.Generator().manual_seed(args.seed),
     )
     test_loader = DataLoader(
         test_ds,
@@ -483,6 +500,7 @@ def main():
         device=device,
         epochs=args.probe_epochs,
         lr=args.probe_lr,
+        seed=args.seed,
     )
 
     logger.info(
