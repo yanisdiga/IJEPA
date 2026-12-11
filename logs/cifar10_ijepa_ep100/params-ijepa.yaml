@@ -10,6 +10,7 @@ data:
   use_color_distortion: false
   use_gaussian_blur: false
   use_horizontal_flip: false
+folder: logs/ablations_masking\base_blocks
 logging:
   folder: ./logs/cifar10_ijepa_ep100
   write_tag: ijepa-cifar10-ep100
@@ -39,7 +40,7 @@ optimization:
   ema:
   - 0.996
   - 1.0
-  epochs: 100
+  epochs: 50
   final_lr: 1.0e-06
   final_weight_decay: 0.4
   ipe_scale: 1.0

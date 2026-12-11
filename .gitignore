@@ -9,3 +9,4 @@ venv/
 .venv/
 *.pth.tar
 logs/**/*.pth.tar
+*.pth

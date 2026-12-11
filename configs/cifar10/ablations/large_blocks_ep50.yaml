@@ -1,0 +1,49 @@
+meta:
+  use_bfloat16: true
+  model_name: vit_tiny
+  load_checkpoint: false
+  read_checkpoint: null
+  pred_depth: 4
+  pred_emb_dim: 192
+data:
+  use_gaussian_blur: false
+  use_horizontal_flip: false
+  use_color_distortion: false
+  color_jitter_strength: 0.0
+  batch_size: 128
+  pin_mem: true
+  num_workers: 2
+  crop_size: 32
+  crop_scale:
+  - 0.8
+  - 1.0
+mask:
+  allow_overlap: false
+  patch_size: 4
+  num_enc_masks: 1
+  min_keep: 1
+  enc_mask_scale:
+  - 0.45
+  - 0.65
+  num_pred_masks: 2
+  pred_mask_scale:
+  - 0.22
+  - 0.28
+  aspect_ratio:
+  - 0.75
+  - 1.5
+optimization:
+  ema:
+  - 0.996
+  - 1.0
+  epochs: 50
+  warmup: 10
+  start_lr: 0.0001
+  lr: 0.0005
+  final_lr: 1.0e-06
+  weight_decay: 0.04
+  final_weight_decay: 0.4
+  ipe_scale: 1.0
+logging:
+  folder: logs/ablations_masking\large_blocks
+  write_tag: ijepa-large_blocks
