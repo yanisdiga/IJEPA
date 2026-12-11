@@ -73,6 +73,10 @@ def main():
         cfg["logging"]["folder"] = os.path.join(args.out_root, name)
         cfg["logging"]["write_tag"] = f"ijepa-{name}"
 
+        cfg.setdefault("meta", {})
+        cfg["meta"]["load_checkpoint"] = False
+        cfg["meta"]["read_checkpoint"] = None
+
         cfg.setdefault("optimization", {})
         cfg["optimization"]["epochs"] = args.epochs
 
