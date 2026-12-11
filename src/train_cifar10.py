@@ -6,6 +6,7 @@
 #
 
 import argparse
+import random
 import copy
 import logging
 import os
@@ -42,10 +43,26 @@ log_freq = 10
 checkpoint_freq = 50
 # --
 
-_GLOBAL_SEED = 0
-np.random.seed(_GLOBAL_SEED)
-torch.manual_seed(_GLOBAL_SEED)
-torch.backends.cudnn.benchmark = True
+def set_seed(seed):
+    """Initialise les générateurs aléatoires pour rendre l'expérience reproductible."""
+    random.seed(seed)
+    np.random.seed(seed)
+
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+
+    # Favorise la reproductibilité plutôt que la vitesse maximale.
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
+
+
+def seed_worker(worker_id):
+    """Initialise les générateurs Python/NumPy de chaque worker du DataLoader."""
+    worker_seed = torch.initial_seed() % (2**32)
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logger = logging.getLogger()
@@ -63,6 +80,13 @@ def _extract_imgs_from_udata(udata):
 
 
 def main(args, resume_preempt=False):
+
+    # La seed est fixée avant toute initialisation du modèle, du dataset
+    # ou du DataLoader.
+    seed = int(args.get('seed', 42))
+    args['seed'] = seed
+    set_seed(seed)
+    logger.info(f'Random seed: {seed}')
 
     # ----------------------------------------------------------------------- #
     #  PASSED IN PARAMS FROM CONFIG FILE
@@ -194,6 +218,11 @@ def main(args, resume_preempt=False):
 
     # -- init dataset & dataloader (CIFAR-10 mono-GPU)
     train_dataset = CIFAR10HFDataset(split='train', transform=transform)
+
+    # Générateur dédié : contrôle le shuffle et la seed initiale des workers.
+    dataloader_generator = torch.Generator()
+    dataloader_generator.manual_seed(seed)
+
     unsupervised_loader = DataLoader(
         train_dataset,
         batch_size=batch_size,
@@ -202,6 +231,8 @@ def main(args, resume_preempt=False):
         pin_memory=pin_mem and torch.cuda.is_available(),
         collate_fn=mask_collator,
         drop_last=True,
+        worker_init_fn=seed_worker,
+        generator=dataloader_generator,
     )
     ipe = len(unsupervised_loader)
     assert ipe > 0, 'DataLoader vide : verifie batch_size et la taille du dataset.'
@@ -261,6 +292,17 @@ def main(args, resume_preempt=False):
             'batch_size': batch_size,
             'world_size': world_size,
             'lr': lr,
+            'seed': seed,
+            # États sauvegardés pour permettre une restauration des RNG
+            # lors d'une future reprise exacte de l'entraînement.
+            'rng_state': {
+                'python': random.getstate(),
+                'numpy': np.random.get_state(),
+                'torch': torch.get_rng_state(),
+                'cuda': torch.cuda.get_rng_state_all()
+                    if torch.cuda.is_available() else None,
+                'dataloader': dataloader_generator.get_state(),
+            },
         }
         torch.save(save_dict, latest_path)
         if epoch_num % checkpoint_freq == 0:
@@ -393,6 +435,7 @@ def main(args, resume_preempt=False):
 def _parse_args():
     parser = argparse.ArgumentParser(description='Train I-JEPA on CIFAR-10 (single-GPU)')
     parser.add_argument('--fname', type=str, default=None, help='Chemin vers le fichier YAML de configuration')
+    parser.add_argument('--seed', type=int, default=42, help='Seed pour la reproductibilité')
     return parser.parse_args()
 
 
@@ -448,4 +491,5 @@ if __name__ == '__main__':
                 'write_tag': 'ijepa-cifar10',
             },
         }
+    cfg['seed'] = cli_args.seed
     main(cfg)
