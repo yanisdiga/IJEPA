@@ -1,6 +1,6 @@
-name,epochs,loss,std_dim,cos_sim,knn_top1,linear_probe_top1,checkpoint,config
-base_blocks_ep50,50,0.160,0.42805,+0.5893,,,logs/ablations_masking\base_blocks\ijepa-base_blocks-latest.pth.tar,configs/cifar10/ablations\base_blocks_ep50.yaml
-high_mask_rate_ep50,50,0.105,0.38258,+0.7170,,,logs/ablations_masking\high_mask_rate\ijepa-high_mask_rate-latest.pth.tar,configs/cifar10/ablations\high_mask_rate_ep50.yaml
-large_blocks_ep50,50,0.107,0.38350,+0.7251,,,logs/ablations_masking\large_blocks\ijepa-large_blocks-latest.pth.tar,configs/cifar10/ablations\large_blocks_ep50.yaml
-small_blocks_ep50,50,0.124,0.45641,+0.4779,,,logs/ablations_masking\small_blocks\ijepa-small_blocks-latest.pth.tar,configs/cifar10/ablations\small_blocks_ep50.yaml
-supervised_vit_tiny_ref,100,0.01138,,,,78.19,logs/cifar10_supervised/best_supervised.pth.tar,supervised_cifar10.py
+name,epochs,loss,std_dim,cos_sim,knn_top1,ijepa_linear_probe_top1,supervised_test_top1,macro_f1,seed,checkpoint,config
+base_blocks_ep50,50,0.18087,0.46548,+0.3048,56.29,60.72,,0.6053,42,logs/ablations_masking\base_blocks\ijepa-base_blocks-latest.pth.tar,configs/cifar10/ablations\base_blocks_ep50.yaml
+high_mask_rate_ep50,50,0.11145,0.38034,+0.6872,46.43,52.51,,0.5216,42,logs/ablations_masking\high_mask_rate\ijepa-high_mask_rate-latest.pth.tar,configs/cifar10/ablations\high_mask_rate_ep50.yaml
+large_blocks_ep50,50,0.17551,0.41844,+0.5209,56.57,60.39,,0.6019,42,logs/ablations_masking\large_blocks\ijepa-large_blocks-latest.pth.tar,configs/cifar10/ablations\large_blocks_ep50.yaml
+small_blocks_ep50,50,0.12152,0.49804,+0.4910,53.05,57.80,,0.5763,42,logs/ablations_masking\small_blocks\ijepa-small_blocks-latest.pth.tar,configs/cifar10/ablations\small_blocks_ep50.yaml
+supervised_vit_tiny,50,,,,,,75.07,0.7491711362923741,42,logs/cifar10_supervised/best_supervised.pth.tar,logs/supervised_vittiny_cifar10.csv

@@ -19,15 +19,15 @@ mask:
   - 0.75
   - 1.5
   enc_mask_scale:
-  - 0.85
-  - 1.0
-  min_keep: 4
+  - 0.6
+  - 0.75
+  min_keep: 2
   num_enc_masks: 1
-  num_pred_masks: 4
+  num_pred_masks: 3
   patch_size: 4
   pred_mask_scale:
-  - 0.15
-  - 0.2
+  - 0.1
+  - 0.14
 meta:
   load_checkpoint: false
   model_name: vit_tiny
@@ -47,3 +47,4 @@ optimization:
   start_lr: 0.0001
   warmup: 10
   weight_decay: 0.04
+seed: 42
